@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import warnings
+import os
 
 import torch
 import torch.nn as nn
@@ -27,12 +28,19 @@ class SAM2Transforms(nn.Module):
         self.mean = [0.485, 0.456, 0.406]
         self.std = [0.229, 0.224, 0.225]
         self.to_tensor = ToTensor()
-        self.transforms = torch.jit.script(
-            nn.Sequential(
-                Resize((self.resolution, self.resolution)),
-                Normalize(self.mean, self.std),
-            )
+        base_transforms = nn.Sequential(
+            Resize((self.resolution, self.resolution)),
+            Normalize(self.mean, self.std),
         )
+        # Some torch/torchvision runtime combinations segfault while scripting this
+        # simple transform pipeline inside Docker. Keep the eager path as the safe
+        # default and allow opting back into JIT if needed.
+        if torch.jit.is_scripting() or torch.jit.is_tracing():
+            self.transforms = base_transforms
+        elif os.environ.get("OVO_SAM2_TRANSFORMS_JIT", "").lower() in ("1", "true", "yes"):
+            self.transforms = torch.jit.script(base_transforms)
+        else:
+            self.transforms = base_transforms
 
     def __call__(self, x):
         x = self.to_tensor(x)
